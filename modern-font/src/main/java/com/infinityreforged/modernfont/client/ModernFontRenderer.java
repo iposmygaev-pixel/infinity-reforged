@@ -103,8 +103,9 @@ public class ModernFontRenderer extends FontRenderer {
                 char code = text.charAt(++i);
                 rest.append(c)
                     .append(code);
+                // Same as vanilla getStringWidth: color codes and reset end bold.
                 if (code == 'l' || code == 'L') bold = true;
-                else if (code == 'r' || code == 'R') bold = false;
+                else if (code == 'r' || code == 'R' || isFormatColor(code)) bold = false;
                 continue;
             }
             ModernGlyphs.Glyph g = glyph(c);
@@ -157,6 +158,8 @@ public class ModernFontRenderer extends FontRenderer {
     private String wrap(String text, int wrapWidth) {
         int cut = sizeStringToWidth(text, wrapWidth);
         if (text.length() <= cut) return text;
+        // A single character wider than the line: put it on its own line instead of recursing forever.
+        if (cut <= 0) cut = 1;
         String head = text.substring(0, cut);
         char c = text.charAt(cut);
         boolean skip = c == ' ' || c == '\n';

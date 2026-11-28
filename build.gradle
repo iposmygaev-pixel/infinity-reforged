@@ -114,6 +114,26 @@ def sha1Of = { File f ->
     digest.digest().encodeHex().toString()
 }
 
+/** Downloads url to target through a .part file and checks its sha1; the target is replaced only on success. */
+def downloadVerified = { String url, String sha1, File target ->
+    def tmp = new File(target.parentFile, target.name + '.part')
+    tmp.withOutputStream { out -> new URL(url).withInputStream { out << it } }
+    if (sha1Of(tmp) != sha1) {
+        tmp.delete()
+        throw new GradleException("Checksum mismatch for ${target.name}; try again later.")
+    }
+    target.delete()
+    if (!tmp.renameTo(target)) throw new GradleException("Could not write ${target}")
+}
+
+/** Writes text lines with the platform line separator (the game's own files use it). */
+def writeLines = { File f, List lines ->
+    f.write(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+}
+
+/** The modpack instance and, if set, the server folder. */
+def installTargets = { [instanceDir] + (serverDirSetting ? [file(serverDirSetting)] : []) }
+
 /**
  * Enables our packs in options.txt in the right priority (1.7.10: the last entry wins) and keeps the
  * player's other packs. Older versions of our packs are dropped from the list.
@@ -127,7 +147,8 @@ def syncPackOrder = {
     }
     def packsDir = new File(instanceDir, 'resourcepacks')
     def ours = texturePacks.collect { it.file } + [combatPackName, fontPackName]
-    def wanted = ours.findAll { new File(packsDir, it).isFile() }
+    // With texturePacks=false the Modernity packs are not enabled even if their files are still there.
+    def wanted = ours.findAll { new File(packsDir, it).isFile() && (installTextures || !texturePacks*.file.contains(it)) }
     def lines = options.readLines('UTF-8')
     def i = lines.findIndexOf { it.startsWith('resourcePacks:') }
     def list = i >= 0 ? (new JsonSlurper().parseText(lines[i].substring('resourcePacks:'.length())) as List) : []
@@ -136,7 +157,7 @@ def syncPackOrder = {
     if (result != list) {
         def line = 'resourcePacks:' + JsonOutput.toJson(result)
         if (i >= 0) lines[i] = line else lines << line
-        options.write(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+        writeLines(options, lines)
     }
     logger.lifecycle("  resource packs enabled: ${wanted.join(', ')}")
 }
@@ -159,14 +180,7 @@ tasks.register('installTextures') {
                 return
             }
             logger.lifecycle("  downloading ${pack.title}...")
-            def tmp = new File(packsDir, pack.file + '.part')
-            tmp.withOutputStream { out -> new URL(pack.url).withInputStream { out << it } }
-            if (sha1Of(tmp) != pack.sha1) {
-                tmp.delete()
-                throw new GradleException("Checksum mismatch for ${pack.file}; try again later.")
-            }
-            target.delete()
-            tmp.renameTo(target)
+            downloadVerified(pack.url, pack.sha1, target)
             logger.lifecycle("  installed ${pack.file}")
         }
         syncPackOrder()
@@ -208,7 +222,7 @@ tasks.register('installShaders') {
                 def i = lines.findIndexOf { it == "shaderPack=${selected}" }
                 if (selected && i >= 0) {
                     lines[i] = 'shaderPack=OFF'
-                    options.write(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+                    writeLines(options, lines)
                     logger.lifecycle('  shaders turned off in OptiFine (set shaders=true in local.properties to enable)')
                 }
                 stateFile.delete()
@@ -238,14 +252,7 @@ tasks.register('installShaders') {
                 logger.lifecycle("  ${pack.title}: up to date")
             } else {
                 logger.lifecycle("  downloading ${pack.title}...")
-                def tmp = new File(dir, pack.file + '.part')
-                tmp.withOutputStream { out -> new URL(pack.url).withInputStream { out << it } }
-                if (sha1Of(tmp) != pack.sha1) {
-                    tmp.delete()
-                    throw new GradleException("Checksum mismatch for ${pack.file}; try again later.")
-                }
-                target.delete()
-                tmp.renameTo(target)
+                downloadVerified(pack.url, pack.sha1, target)
                 logger.lifecycle("  installed ${pack.file}")
             }
 
@@ -263,7 +270,7 @@ tasks.register('installShaders') {
                 }
             }
             if (written) {
-                optFile.write(optLines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+                writeLines(optFile, optLines)
                 logger.lifecycle("    options: ${written.collect { k, v -> "${k}=${v}" }.join(', ')}")
             }
             newState.options[pack.file] = pack.options
@@ -281,7 +288,7 @@ tasks.register('installShaders') {
         } else if (current in ['', 'OFF', '(internal)'] || current == state.selected) {
             def line = "shaderPack=${preferred}"
             if (i >= 0) lines[i] = line else lines << line
-            options.write(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+            writeLines(options, lines)
             logger.lifecycle("  selected in OptiFine: ${preferred}")
             newState.selected = preferred
         } else {
@@ -471,7 +478,7 @@ tasks.register('installThirdPartyMods') {
     description = 'Downloads AppleCore, CoreTweaks, BetterCrashes and UniMixins into mods/ if they are not installed yet.'
     onlyIf { installThirdParty }
     doLast {
-        def targets = [instanceDir] + (serverDirSetting ? [file(serverDirSetting)] : [])
+        def targets = installTargets()
         targets.each { target ->
             def mods = new File(target, 'mods')
             if (!mods.isDirectory()) return
@@ -488,13 +495,7 @@ tasks.register('installThirdPartyMods') {
                     return
                 }
                 logger.lifecycle("  downloading ${mod.title}...")
-                def tmp = new File(mods, mod.file + '.part')
-                tmp.withOutputStream { out -> new URL(mod.url).withInputStream { out << it } }
-                if (sha1Of(tmp) != mod.sha1) {
-                    tmp.delete()
-                    throw new GradleException("Checksum mismatch for ${mod.file}; try again later.")
-                }
-                tmp.renameTo(new File(mods, mod.file))
+                downloadVerified(mod.url, mod.sha1, new File(mods, mod.file))
                 logger.lifecycle("  installed ${mod.file} into ${target.name}/mods")
             }
         }
@@ -507,7 +508,7 @@ tasks.register('fixEnchantmentIds') {
     group = 'infinity reforged'
     description = 'Resolves duplicate enchantment ids between mod configs (e.g. VeinMiner vs Draconic Evolution).'
     doLast {
-        def targets = [instanceDir] + (serverDirSetting ? [file(serverDirSetting)] : [])
+        def targets = installTargets()
         // Vanilla 1.7.10 enchantments: mod configs that mention these refer to them, they don't define them.
         def vanilla = ((0..7) + (16..21) + (32..35) + (48..51) + [61, 62]) as Set
         def skipWords = ~/(?i)level|weight|cost|chance|rarity|max|min|multiplier|enable|bonus|tier|rate|amount|damage|cooldown|blacklist/
@@ -550,7 +551,7 @@ tasks.register('fixEnchantmentIds') {
                     int newId = nextFree()
                     def lines = e.file.readLines('UTF-8')
                     lines[e.line] = lines[e.line].replaceFirst(/=\d+(\s*)$/, "=${newId}\$1")
-                    e.file.write(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+                    writeLines(e.file, lines)
                     logger.lifecycle("  ${configDir.toPath().relativize(e.file.toPath())}: ${e.name} ${value} -> ${newId} " +
                         "(clashed with ${configDir.toPath().relativize(firstFile.toPath())})")
                     fixed++

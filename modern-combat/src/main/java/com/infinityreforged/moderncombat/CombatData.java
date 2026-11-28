@@ -2,6 +2,7 @@ package com.infinityreforged.moderncombat;
 
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.world.World;
@@ -15,9 +16,11 @@ public class CombatData implements IExtendedEntityProperties {
     public static final String KEY = "ModernCombat";
 
     public int ticksSinceLastSwing;
+    /** Held item and its damage on the previous tick: switching items resets the cooldown. */
+    public Item lastHeldItem;
+    public int lastHeldDamage;
     /** Item from the off-hand slot of version 0.4.0, returned to the inventory on join. */
     public ItemStack legacyOffhand;
-    public ItemStack lastHeld;
     /** Set from the network thread when the client reports a swing; consumed on the next player tick. */
     public volatile boolean swingPending;
 
@@ -31,6 +34,19 @@ public class CombatData implements IExtendedEntityProperties {
 
     public void resetCooldown() {
         ticksSinceLastSwing = 0;
+    }
+
+    /**
+     * Remembers the held item; true if it changed since the last call (1.9 {@code areItemsEqualIgnoreDurability}:
+     * damageable items may change damage, others must keep their metadata).
+     */
+    public boolean updateHeld(ItemStack held) {
+        Item item = held == null ? null : held.getItem();
+        int damage = held == null ? 0 : held.getItemDamage();
+        boolean changed = item != lastHeldItem || (item != null && !held.isItemStackDamageable() && damage != lastHeldDamage);
+        lastHeldItem = item;
+        lastHeldDamage = damage;
+        return changed;
     }
 
     /** Ticks needed for a full charge: 20 / attackSpeed. */

@@ -140,10 +140,20 @@ public class ChestTransformer implements IClassTransformer, Opcodes {
         ok += appendCall(node, "writeToNBT", "func_145841_b", "writeNBT", owner) ? 1 : 0;
 
         // Sync the pairing state to clients (TileEntityChest has no description packet in 1.7.10).
+        // Another coremod may already have added these methods; a duplicate would crash class loading.
+        String describeDesc = "()Lnet/minecraft/network/Packet;";
+        String receiveDesc = "(Lnet/minecraft/network/NetworkManager;Lnet/minecraft/network/play/server/S35PacketUpdateTileEntity;)V";
+        if (find(node, "getDescriptionPacket", "func_145844_m", describeDesc) != null
+            || find(node, "onDataPacket", "onDataPacket", receiveDesc) != null) {
+            LOG.warn("TileEntityChest already has a description packet (another mod patched it); "
+                + "clients will not receive the pairing and render chests with vanilla rules");
+            LOG.info("Patched TileEntityChest ({}/3 methods, pairing state added)", ok);
+            return write(node);
+        }
         MethodNode describe = new MethodNode(
             ACC_PUBLIC,
             dev ? "getDescriptionPacket" : "func_145844_m",
-            "()Lnet/minecraft/network/Packet;",
+            describeDesc,
             null,
             null);
         describe.instructions.add(new VarInsnNode(ALOAD, 0));
@@ -161,7 +171,7 @@ public class ChestTransformer implements IClassTransformer, Opcodes {
         MethodNode receive = new MethodNode(
             ACC_PUBLIC,
             "onDataPacket",
-            "(Lnet/minecraft/network/NetworkManager;Lnet/minecraft/network/play/server/S35PacketUpdateTileEntity;)V",
+            receiveDesc,
             null,
             null);
         receive.instructions.add(new VarInsnNode(ALOAD, 0));

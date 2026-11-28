@@ -5,7 +5,6 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.EnumAction;
-import net.minecraft.item.ItemStack;
 import net.minecraft.item.ItemSword;
 import net.minecraftforge.common.util.FakePlayer;
 import net.minecraftforge.event.entity.EntityEvent;
@@ -39,11 +38,9 @@ public class CombatEvents {
         }
         ++data.ticksSinceLastSwing;
 
-        ItemStack held = player.getCurrentEquippedItem();
-        if (!CombatMath.sameItemIgnoreDurability(data.lastHeld, held)) {
+        if (data.updateHeld(player.getCurrentEquippedItem())) {
             data.resetCooldown();
         }
-        data.lastHeld = held == null ? null : held.copy();
     }
 
     /** Replaces the vanilla 1.7.10 melee attack with the 1.9+ one. Runs last so other mods can cancel first. */

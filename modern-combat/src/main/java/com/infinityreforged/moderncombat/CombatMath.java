@@ -69,11 +69,4 @@ public final class CombatMath {
         UUID id = m.getID();
         return STRENGTH_UUID.equals(id) || WEAKNESS_UUID.equals(id);
     }
-
-    /** 1.9 {@code ItemStack.areItemsEqualIgnoreDurability}. */
-    public static boolean sameItemIgnoreDurability(ItemStack a, ItemStack b) {
-        if (a == null || b == null) return a == b;
-        if (a.getItem() != b.getItem()) return false;
-        return a.isItemStackDamageable() || a.getItemDamage() == b.getItemDamage();
-    }
 }

@@ -21,7 +21,7 @@ public class ModernChests {
 
     public static final String MODID = "modernchests";
     public static final String NAME = "Modern Chests";
-    public static final String VERSION = "0.1.2";
+    public static final String VERSION = "0.1.3";
 
     public static final Logger LOG = LogManager.getLogger(NAME);
 

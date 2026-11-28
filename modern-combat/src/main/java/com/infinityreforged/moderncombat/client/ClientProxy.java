@@ -3,7 +3,6 @@ package com.infinityreforged.moderncombat.client;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import com.infinityreforged.moderncombat.CommonProxy;
-import com.infinityreforged.moderncombat.ModernCombat;
 import com.infinityreforged.moderncombat.network.PacketSound;
 import com.infinityreforged.moderncombat.network.PacketSweep;
 
