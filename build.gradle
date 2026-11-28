@@ -18,6 +18,7 @@ evaluationDependsOnChildren()
 //                 default: official launcher .minecraft, then <home>/curseforge/minecraft/Install
 //   texturePacks  false to skip downloading the Modernity texture packs
 //   shaders       false to skip installing the shader pack
+//   thirdPartyMods false to skip downloading AppleCore and UniMixins
 //   assetsVersion optional: which modern version to take sounds/sprites from (default: newest)
 // ---------------------------------------------------------------------------------------------
 def localProps = new Properties()
@@ -441,6 +442,111 @@ tasks.register('tweakConfigs') {
     }
 }
 
+// Third-party mods Modern Combat works with, downloaded from Modrinth (sha1-verified) unless already present.
+// `present` matches any jar already in mods/ (any version, also in subfolders): then nothing is done.
+def thirdPartyMods = [
+    [title  : 'AppleCore', file: 'AppleCore-3.4.0.jar', present: { String n -> n.startsWith('applecore') },
+     url    : 'https://cdn.modrinth.com/data/c3I7Akgu/versions/KwNXGEdD/AppleCore-3.4.0.jar',
+     sha1   : 'c7d857ced9a2487ec40647359c0d1d2d5c8eaf6b'],
+    // AppleCore needs a Mixin loader; any existing one (UniMixins, SpongeMixins, GTNHMixins...) is kept.
+    [title  : 'UniMixins', file: '+unimixins-all-1.7.10-0.3.1.jar', present: { String n -> n.contains('mixin') },
+     url    : 'https://cdn.modrinth.com/data/ghjoiQAl/versions/SeOh2lEZ/%2Bunimixins-all-1.7.10-0.3.1.jar',
+     sha1   : '75f9251b1ac4eeacdce0b86a1a68bd8ff4fbf604'],
+]
+def installThirdParty = setting('thirdPartyMods', 'true') != 'false'
+
+tasks.register('installThirdPartyMods') {
+    group = 'infinity reforged'
+    description = 'Downloads AppleCore and UniMixins from Modrinth into mods/ if they are not installed yet.'
+    onlyIf { installThirdParty }
+    doLast {
+        def targets = [instanceDir] + (serverDirSetting ? [file(serverDirSetting)] : [])
+        targets.each { target ->
+            def mods = new File(target, 'mods')
+            if (!mods.isDirectory()) return
+            def jars = []
+            mods.eachFileRecurse { if (it.name.toLowerCase(Locale.ROOT).endsWith('.jar')) jars << it }
+            thirdPartyMods.each { mod ->
+                def existing = jars.find { mod.present(it.name.toLowerCase(Locale.ROOT)) }
+                if (existing) {
+                    logger.lifecycle("  ${mod.title}: already installed (${existing.name})")
+                    return
+                }
+                logger.lifecycle("  downloading ${mod.title}...")
+                def tmp = new File(mods, mod.file + '.part')
+                tmp.withOutputStream { out -> new URL(mod.url).withInputStream { out << it } }
+                if (sha1Of(tmp) != mod.sha1) {
+                    tmp.delete()
+                    throw new GradleException("Checksum mismatch for ${mod.file}; try again later.")
+                }
+                tmp.renameTo(new File(mods, mod.file))
+                logger.lifecycle("  installed ${mod.file} into ${target.name}/mods")
+            }
+        }
+    }
+}
+
+// Two mods with the same enchantment id crash the game at startup ("Duplicate enchantment id").
+// Finds enchantment id settings in all configs and moves duplicates (across different files) to a free id.
+tasks.register('fixEnchantmentIds') {
+    group = 'infinity reforged'
+    description = 'Resolves duplicate enchantment ids between mod configs (e.g. VeinMiner vs Draconic Evolution).'
+    doLast {
+        def targets = [instanceDir] + (serverDirSetting ? [file(serverDirSetting)] : [])
+        // Vanilla 1.7.10 enchantments: mod configs that mention these refer to them, they don't define them.
+        def vanilla = ((0..7) + (16..21) + (32..35) + (48..51) + [61, 62]) as Set
+        def skipWords = ~/(?i)level|weight|cost|chance|rarity|max|min|multiplier|enable|bonus|tier|rate|amount|damage|cooldown|blacklist/
+        def idToken = ~/(?:^|[^A-Za-z])(?:ids?|IDs?|Ids?)(?:$|[^a-z])|[a-z](?:Ids?|IDs?)(?:$|[^a-z])/
+        targets.each { target ->
+            def configDir = new File(target, 'config')
+            if (!configDir.isDirectory()) return
+            def found = [] // [file, lineIndex, name, value]
+            configDir.eachFileRecurse { f ->
+                if (!f.name.endsWith('.cfg')) return
+                def categories = []
+                f.readLines('UTF-8').eachWithIndex { line, i ->
+                    def open = line =~ /^\s*"?([^"{=]+?)"?\s*\{\s*$/
+                    if (open.matches()) { categories << open.group(1); return }
+                    if (line ==~ /^\s*\}\s*$/) { if (categories) categories.remove(categories.size() - 1); return }
+                    def prop = line =~ /^\s*I:"?([^"=]+?)"?=(\d+)\s*$/
+                    if (!prop.matches()) return
+                    def name = prop.group(1)
+                    def path = (categories + [name]).join(' ')
+                    int value = prop.group(2) as int
+                    if (value <= 0 || value > 255 || vanilla.contains(value)) return
+                    if (!(path.toLowerCase(Locale.ROOT).contains('enchant')) || !(path =~ idToken).find()
+                        || (name =~ skipWords).find()) return
+                    found << [file: f, line: i, name: name, value: value]
+                }
+            }
+            def used = found*.value as Set
+            int candidate = 250
+            def nextFree = {
+                while (used.contains(candidate) || vanilla.contains(candidate)) candidate--
+                used << candidate
+                return candidate
+            }
+            int fixed = 0
+            found.groupBy { it.value }.each { value, entries ->
+                // Only clashes between different config files are real conflicts between mods.
+                if (entries*.file.unique().size() < 2) return
+                def firstFile = entries[0].file
+                entries.findAll { it.file != firstFile }.each { e ->
+                    int newId = nextFree()
+                    def lines = e.file.readLines('UTF-8')
+                    lines[e.line] = lines[e.line].replaceFirst(/=\d+(\s*)$/, "=${newId}\$1")
+                    e.file.write(lines.join(System.lineSeparator()) + System.lineSeparator(), 'UTF-8')
+                    logger.lifecycle("  ${configDir.toPath().relativize(e.file.toPath())}: ${e.name} ${value} -> ${newId} " +
+                        "(clashed with ${configDir.toPath().relativize(firstFile.toPath())})")
+                    fixed++
+                }
+            }
+            logger.lifecycle(fixed ? "  enchantment ids: ${fixed} fixed in ${target.name}"
+                : "  enchantment ids: no conflicts in ${target.name} (${found.size()} checked)")
+        }
+    }
+}
+
 // MineTweaker scripts from the repository's scripts/ folder. FTB Infinity copies the active mode's scripts
 // from modpack/<mode>/scripts, so they are put there as well as into the live scripts/ folder.
 tasks.register('installScripts') {
@@ -478,5 +584,6 @@ tasks.register('installScripts') {
 tasks.register('install') {
     group = 'infinity reforged'
     description = 'Builds and installs everything into the modpack: mods, texture packs, the sound pack and the shader pack. Close the game first.'
-    dependsOn 'installMods', 'installTextures', 'installAssets', 'installShaders', 'tweakConfigs', 'installScripts'
+    dependsOn 'installMods', 'installThirdPartyMods', 'installTextures', 'installAssets', 'installShaders', 'tweakConfigs',
+        'fixEnchantmentIds', 'installScripts'
 }

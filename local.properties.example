@@ -12,6 +12,9 @@
 #minecraftDir=C:/Users/you/curseforge/minecraft/Install
 #assetsVersion=1.21.1
 
+# Set to false to skip downloading AppleCore and UniMixins (they are skipped anyway if already in mods/).
+#thirdPartyMods=false
+
 # Set to false to skip downloading the Modernity texture packs.
 #texturePacks=false
 
