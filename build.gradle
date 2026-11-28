@@ -18,7 +18,8 @@ evaluationDependsOnChildren()
 //                 default: official launcher .minecraft, then <home>/curseforge/minecraft/Install
 //   texturePacks  false to skip downloading the Modernity texture packs
 //   shaders       false to skip installing the shader pack
-//   thirdPartyMods false to skip downloading AppleCore and UniMixins
+//   thirdPartyMods false to skip downloading AppleCore, CoreTweaks, BetterCrashes and UniMixins
+//   skipMods      comma-separated mods from that list not to download, e.g. CoreTweaks,BetterCrashes
 //   assetsVersion optional: which modern version to take sounds/sprites from (default: newest)
 // ---------------------------------------------------------------------------------------------
 def localProps = new Properties()
@@ -442,22 +443,32 @@ tasks.register('tweakConfigs') {
     }
 }
 
-// Third-party mods Modern Combat works with, downloaded from Modrinth (sha1-verified) unless already present.
+// Third-party mods, downloaded from Modrinth / the GT New Horizons Maven (sha1-verified) unless already present.
 // `present` matches any jar already in mods/ (any version, also in subfolders): then nothing is done.
 def thirdPartyMods = [
     [title  : 'AppleCore', file: 'AppleCore-3.4.0.jar', present: { String n -> n.startsWith('applecore') },
      url    : 'https://cdn.modrinth.com/data/c3I7Akgu/versions/KwNXGEdD/AppleCore-3.4.0.jar',
      sha1   : 'c7d857ced9a2487ec40647359c0d1d2d5c8eaf6b'],
-    // AppleCore needs a Mixin loader; any existing one (UniMixins, SpongeMixins, GTNHMixins...) is kept.
+    // Faster startup and many small 1.7.10 fixes (GT New Horizons build; needs a Mixin loader).
+    [title  : 'CoreTweaks', file: 'CoreTweaks-0.3.6.1-GTNH.jar', present: { String n -> n.startsWith('coretweaks') },
+     url    : 'https://nexus.gtnewhorizons.com/repository/public/com/github/GTNewHorizons/CoreTweaks/0.3.6.1-GTNH/CoreTweaks-0.3.6.1-GTNH.jar',
+     sha1   : '92b00a4b9305da36ef599dec2a10fdb2d6ffe4e4'],
+    // Returns to the main menu instead of closing the game on many crashes (GT New Horizons build; needs Mixin).
+    [title  : 'BetterCrashes', file: 'BetterCrashes-1.5.0-GTNH.jar', present: { String n -> n.startsWith('bettercrashes') },
+     url    : 'https://nexus.gtnewhorizons.com/repository/public/com/github/GTNewHorizons/BetterCrashes/1.5.0-GTNH/BetterCrashes-1.5.0-GTNH.jar',
+     sha1   : '60075536a456fec1937150055c9181b58297f01f'],
+    // AppleCore, CoreTweaks and BetterCrashes need a Mixin loader; any existing one (SpongeMixins, GTNHMixins...) is kept.
     [title  : 'UniMixins', file: '+unimixins-all-1.7.10-0.3.1.jar', present: { String n -> n.contains('mixin') },
      url    : 'https://cdn.modrinth.com/data/ghjoiQAl/versions/SeOh2lEZ/%2Bunimixins-all-1.7.10-0.3.1.jar',
      sha1   : '75f9251b1ac4eeacdce0b86a1a68bd8ff4fbf604'],
 ]
 def installThirdParty = setting('thirdPartyMods', 'true') != 'false'
+// Comma-separated titles of mods not to download, e.g. skipMods=CoreTweaks,BetterCrashes
+def skipMods = (setting('skipMods', '') ?: '').tokenize(',')*.trim()*.toLowerCase(Locale.ROOT) as Set
 
 tasks.register('installThirdPartyMods') {
     group = 'infinity reforged'
-    description = 'Downloads AppleCore and UniMixins from Modrinth into mods/ if they are not installed yet.'
+    description = 'Downloads AppleCore, CoreTweaks, BetterCrashes and UniMixins into mods/ if they are not installed yet.'
     onlyIf { installThirdParty }
     doLast {
         def targets = [instanceDir] + (serverDirSetting ? [file(serverDirSetting)] : [])
@@ -467,6 +478,10 @@ tasks.register('installThirdPartyMods') {
             def jars = []
             mods.eachFileRecurse { if (it.name.toLowerCase(Locale.ROOT).endsWith('.jar')) jars << it }
             thirdPartyMods.each { mod ->
+                if (skipMods.contains(mod.title.toLowerCase(Locale.ROOT))) {
+                    logger.lifecycle("  ${mod.title}: skipped (skipMods)")
+                    return
+                }
                 def existing = jars.find { mod.present(it.name.toLowerCase(Locale.ROOT)) }
                 if (existing) {
                     logger.lifecycle("  ${mod.title}: already installed (${existing.name})")
